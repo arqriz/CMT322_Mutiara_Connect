@@ -11,3 +11,8 @@ images/Subtract.png
 images/Penang-Mutiara-Line-crop.jpg
 images/Groundbreaking-Alignment-map.jpg
 images/source_tech-specs-v2-1.jpg
+
+node_modules/
+server/data/
+server/uploads/
+.env

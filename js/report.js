@@ -4,8 +4,7 @@
   var desc = document.getElementById('desc');
   var station = document.getElementById('station');
   var photo = document.getElementById('photo');
-  var user = { name: 'Nur Aisyah', email: 'aisyah@email.com' };
-  try { user = JSON.parse(localStorage.getItem('mc-user')) || user; } catch (e) { /* keep sample user */ }
+  var user = { name: '', email: '' };   // filled from the server once we know who is logged in
 
   STATIONS.forEach(function (s) { station.insertAdjacentHTML('beforeend', '<option value="' + s[0] + '">' + s[0] + ' ' + s[1] + '</option>'); });
   var pre = new URLSearchParams(location.search).get('station');
@@ -20,7 +19,7 @@
     if (bad) f.insertAdjacentHTML('beforeend', '<span class="error-text">' + text + '</span>');
     return !bad;
   }
-  function esc(s) { return s.replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
+  var esc = MC.esc;
 
   function valid(step) {
     if (step === 1) {
@@ -71,13 +70,58 @@
     show(to);
   });
 
+  // Show messages the server sent for each field, on the step where that field lives.
+  function showServerErrors(fields) {
+    var map = { type: 1, description: 1, station: 2, landmark: 2, photo: 3 };
+    var first = 9;
+    if (fields.type) { document.getElementById('type-err').hidden = false; first = Math.min(first, 1); }
+    if (fields.description) { field(desc, true, fields.description); first = Math.min(first, 1); }
+    if (fields.station) { field(station, true, fields.station); first = Math.min(first, 2); }
+    if (fields.landmark) { field(document.getElementById('landmark'), true, fields.landmark); first = Math.min(first, 2); }
+    if (fields.photo) { var pe = document.getElementById('photo-err'); pe.textContent = fields.photo; pe.hidden = false; first = Math.min(first, 3); }
+    if (first < 9) show(first);
+  }
+
+  function gate(title, text) {
+    form.hidden = true;
+    var old = document.getElementById('login-gate'); if (old) old.remove();
+    form.insertAdjacentHTML('beforebegin', '<div class="done-box" id="login-gate"><h2>' + title + '</h2><p style="margin:0 auto 1.25rem">' + text + '</p>' +
+      '<a class="btn btn-primary" href="login.html?next=report.html">Log In / Register</a></div>');
+  }
+
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    var id = 'MC-2026-0' + (4850 + Math.floor(Math.random() * 140));
-    saveReport({ id: id, text: desc.value.trim(), concern: chosenType(), station: station.value, road: document.getElementById('landmark').value.trim(),
-                 status: 'received', updated: '14 Nov 2026, just now', history: [['Received', '14 Nov 2026, just now']], response: '' });
-    document.getElementById('ticket').textContent = id;
-    document.getElementById('track-link').href = 'track.html?ticket=' + id;
-    show(4);
+    var btn = form.querySelector('button[type="submit"]');
+    var data = new FormData();
+    data.append('type', chosenType());
+    data.append('description', desc.value.trim());
+    data.append('station', station.value);
+    data.append('landmark', document.getElementById('landmark').value.trim());
+    if (photo.files[0]) data.append('photo', photo.files[0]);
+    btn.disabled = true;
+    MC.post('/api/complaints', data).then(function (r) {
+      btn.disabled = false;
+      if (r.status === 401) { gate('Your session has ended', 'Log in again to send your report. Your answers are not saved, so copy a long description first.'); return; }
+      if (r.status === 400 && r.data.fields) { showServerErrors(r.data.fields); return; }
+      if (!r.ok) { alert_(r.data.message || 'Your report could not be sent. Try again.'); return; }
+      var id = r.data.complaint.ticket;
+      document.getElementById('ticket').textContent = id;
+      document.getElementById('track-link').href = 'track.html?ticket=' + encodeURIComponent(id);
+      show(4);
+    }, function () { btn.disabled = false; alert_(MC.netError()); });
+  });
+
+  // Inline notice above the buttons (no pop-up boxes).
+  function alert_(text) {
+    var box = document.getElementById('submit-err');
+    if (!box) { box = document.createElement('p'); box.id = 'submit-err'; box.className = 'error-text'; form.querySelector('.step[data-step="3"] .wizard-nav').before(box); }
+    box.textContent = text; box.hidden = false;
+  }
+
+  // Only logged-in citizens can report. Everyone else is sent to log in first.
+  MC.initHeader().then(function (u) {
+    if (!u) gate('Log in to report a concern', 'You need an account so we can send you updates and show the report under My Reports.');
+    else if (u.role !== 'user') gate('Staff accounts cannot send reports', 'Log in with a public account to report a concern.');
+    else user = u;
   });
 })();
