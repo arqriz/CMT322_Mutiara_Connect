@@ -1,0 +1,20 @@
+# Render Blueprint. Dashboard route: New > Blueprint > pick this repo.
+# Free plan note: the disk is wiped on every deploy, restart and idle spin-down, so SQLite data does not survive.
+# For data that survives use Railway with a volume (see DEPLOY.md) or a paid Render disk.
+services:
+  - type: web
+    name: mutiara-connect
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/csrf-token
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SEED_DEMO
+        value: "1"
+      - key: DEMO_PASSWORD
+        sync: false
