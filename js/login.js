@@ -1,4 +1,4 @@
-// Log In / Register: tabs, show password, form checks and staff sign-in.
+// Log In / Register: tabs, show password, form checks, then the server does the real sign-in.
 (function () {
   var EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   var staff = false;
@@ -24,6 +24,12 @@
   function mark(id, bad) { document.getElementById(id).closest('.field').classList.toggle('has-error', bad); }
   function say(el, text, ok) { el.textContent = text; el.className = 'form-msg ' + (ok ? 'ok' : 'err'); el.hidden = false; }
 
+  // Only these pages may be opened after login (stops a crafted ?next= link sending people elsewhere).
+  function nextPage() {
+    var n = new URLSearchParams(location.search).get('next');
+    return /^(report|track)\.html$/.test(n || '') ? n : null;
+  }
+
   // Staff log in shows the role choice
   document.getElementById('staff-toggle').addEventListener('click', function () {
     staff = !staff;
@@ -33,6 +39,13 @@
     document.getElementById('tab-register').disabled = staff;
   });
 
+  // The server decides where each account goes. The role choice on the page is only a check, never the source of truth.
+  function portalFor(user) {
+    if (user.role === 'admin') return 'admin.html';
+    if (user.role === 'authority') return 'authority.html?role=' + encodeURIComponent(user.authority || '');
+    return nextPage() || 'track.html';
+  }
+
   document.getElementById('login-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var email = document.getElementById('login-email').value.trim();
@@ -41,19 +54,22 @@
     mark('login-email', badEmail); mark('login-pw', badPw);
     var msg = document.getElementById('login-msg');
     if (badEmail || badPw) { say(msg, badEmail ? 'Enter the email address you registered with.' : 'Your password has at least 8 characters.', false); return; }
-    try { localStorage.setItem('mc-user', JSON.stringify({ name: email.split('@')[0], email: email })); } catch (err) { /* ignore */ }
-    if (staff) {
-      var role = document.getElementById('staff-role').value;
-      say(msg, 'Signed in. Opening your portal…', true);
-      setTimeout(function () { location.href = role === 'admin' ? 'admin.html' : 'authority.html?role=' + role; }, 600);
-    } else {
-      say(msg, 'Signed in. Opening My Reports…', true);
-      setTimeout(function () { location.href = 'track.html'; }, 600);
-    }
+
+    var btn = document.getElementById('login-btn');
+    btn.disabled = true;
+    var payload = { email: email, password: pw };
+    if (staff) payload.staffRole = document.getElementById('staff-role').value;
+    MC.post('/api/auth/login', payload).then(function (r) {
+      if (!r.ok) { btn.disabled = false; say(msg, r.data.message || 'Could not log in. Try again.', false); return; }
+      MC.setToken(r.data.csrfToken); MC.forgetUser();
+      say(msg, 'Signed in. Opening your page…', true);
+      setTimeout(function () { location.href = portalFor(r.data.user); }, 500);
+    }, function () { btn.disabled = false; say(msg, MC.netError(), false); });
   });
 
   document.getElementById('register-form').addEventListener('submit', function (e) {
     e.preventDefault();
+    var form = this;
     var name = document.getElementById('reg-name').value.trim();
     var email = document.getElementById('reg-email').value.trim();
     var pw = document.getElementById('reg-pw').value;
@@ -66,12 +82,25 @@
     if (!document.getElementById('reg-agree').checked) problems.push('your agreement to the data notice');
     var msg = document.getElementById('reg-msg');
     if (problems.length) { say(msg, 'Add ' + problems.join(', ') + '.', false); return; }
-    try { localStorage.setItem('mc-user', JSON.stringify({ name: name, email: email })); } catch (err) { /* ignore */ }
-    this.reset();
-    msg.hidden = true;
-    openTab('login');
-    document.getElementById('login-email').value = email;
-    say(document.getElementById('login-msg'), 'Account created for ' + name + '. Log in to report a concern.', true);
-    document.getElementById('login-pw').focus();
+
+    var btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    MC.post('/api/auth/register', { name: name, email: email, password: pw }).then(function (r) {
+      btn.disabled = false;
+      if (!r.ok) {
+        var f = r.data.fields || {};
+        if (f.name) mark('reg-name', true); if (f.email) mark('reg-email', true); if (f.password) mark('reg-pw', true);
+        say(msg, r.data.message || 'Could not create the account. Try again.', false);
+        return;
+      }
+      form.reset();
+      msg.hidden = true;
+      openTab('login');
+      document.getElementById('login-email').value = email;
+      say(document.getElementById('login-msg'), 'Account created for ' + name + '. Log in to report a concern.', true);
+      document.getElementById('login-pw').focus();
+    }, function () { btn.disabled = false; say(msg, MC.netError(), false); });
   });
+
+  MC.initHeader();
 })();
